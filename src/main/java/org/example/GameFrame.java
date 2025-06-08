@@ -7,10 +7,6 @@ public class GameFrame extends JFrame {
 
     GamePanel gamePanel;
 
-    public GameFrame() {
-        bootUp();
-    }
-
     public void bootUp() {
         gamePanel = new GamePanel();
         add(gamePanel);
