@@ -52,46 +52,49 @@ class NNAITest {
         double[][] initialWeights1 = Matrix.copyOf(nnai.dense1.weights);
         double[][] initialWeights2 = Matrix.copyOf(nnai.dense2.weights);
 
-        // Simulate multiple game ticks with the ball moving towards the player
-        // Train with ball at different vertical positions
-        // Increased total iterations and give more emphasis to "ball below paddle" scenario
-        for (int i = 0; i < 500; i++) {
-            // Move the ball closer to the player
-            ball.x = GamePanel.GAME_WIDTH - 100 + (i % 50); // Reset x position every 50 iterations
+        // Train: simulate many independent game scenarios
+        // Each iteration is a fresh situation where the AI decides what to do
+        for (int i = 0; i < 2000; i++) {
+            // Reset player movement flags each iteration
+            player.dontGoUp();
+            player.dontGoDown();
 
             // Vary the ball's vertical position to train the AI to move up and down
-            if (i < 100) {
-                // Train with ball above the paddle
-                ball.y = player.y - 50; // More extreme position
-                // Move the paddle up to meet the ball
-                player.goUp();
-                player.dontGoDown();
-            } else if (i < 200) {
-                // Train with ball at the middle of the paddle
-                ball.y = player.y + GamePanel.PADDLE_HEIGHT / 2;
-                // Keep the paddle steady
-                player.dontGoUp();
-                player.dontGoDown();
+            // Use extreme positions so the relative position feature is clear
+            int scenario = i % 3;
+            if (scenario == 0) {
+                // Ball above the paddle
+                ball.y = player.y - 80;
+            } else if (scenario == 1) {
+                // Ball below the paddle
+                ball.y = player.y + GamePanel.PADDLE_HEIGHT + 80;
             } else {
-                // Train with ball below the paddle (300 iterations for this scenario)
-                ball.y = player.y + GamePanel.PADDLE_HEIGHT + 70; // More extreme position
-                // Move the paddle down to meet the ball
-                player.dontGoUp();
-                player.goDown();
+                // Ball at the middle of the paddle
+                ball.y = player.y + GamePanel.PADDLE_HEIGHT / 2;
             }
+
+            ball.x = GamePanel.GAME_WIDTH - 100;
 
             // Let the NNAI make a decision
             nnai.tick(ball, player);
 
-            // Increase frequency of positive reinforcement for "ball below paddle" scenario
-            if ((i < 200 && i % 10 == 0) || (i >= 200 && i % 5 == 0)) {
-                gamePanel.stats.setPlayer2JustHitBall(true);
-                nnai.tick(ball, player); // This should trigger the "carrot" reward
-                gamePanel.stats.reset();
+            // Reward the AI for moving towards the ball
+            double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
+            double relativePos = (ball.y - paddleCenter) / (double) GamePanel.GAME_HEIGHT;
+            boolean movedCorrectly = false;
+
+            if (relativePos < -0.02 && player.goUp && !player.goDown) {
+                movedCorrectly = true;
+            } else if (relativePos > 0.02 && player.goDown && !player.goUp) {
+                movedCorrectly = true;
             }
 
-            // Allow the player to move based on the AI's decision
-            player.doPendingMotions();
+            // Strong reward for correct movement
+            if (movedCorrectly) {
+                gamePanel.stats.setPlayer2JustHitBall(true);
+                nnai.tick(ball, player); // trigger reward
+                gamePanel.stats.reset();
+            }
         }
 
         // Get final weights
@@ -106,46 +109,24 @@ class NNAITest {
         // Reset the player position
         player.y = GamePanel.GAME_HEIGHT / 2 - GamePanel.PADDLE_HEIGHT / 2;
 
-        // Place the ball at different vertical positions and see if the NNAI moves the paddle correctly
+        // Test with ball above the paddle
         boolean movedUp = false;
-        boolean movedDown = false;
-
-        // Test with ball above the paddle - make position more extreme
         ball.x = GamePanel.GAME_WIDTH - 100;
-        ball.y = player.y - 100; // More extreme position
+        ball.y = player.y - 100;
         nnai.tick(ball, player);
         if (player.goUp && !player.goDown) {
             movedUp = true;
         }
 
-        // Reset player movement flags
+        // Test with ball below the paddle
         player.dontGoUp();
         player.dontGoDown();
-
-        // Test with ball below the paddle - make position more extreme
+        boolean movedDown = false;
         ball.x = GamePanel.GAME_WIDTH - 100;
-        ball.y = player.y + GamePanel.PADDLE_HEIGHT + 100; // More extreme position
+        ball.y = player.y + GamePanel.PADDLE_HEIGHT + 100;
         nnai.tick(ball, player);
         if (!player.goUp && player.goDown) {
             movedDown = true;
-        }
-
-        // If still not working, try multiple positions for the ball below the paddle
-        if (!movedDown) {
-            for (int offset = 50; offset <= 150; offset += 25) {
-                // Reset player movement flags
-                player.dontGoUp();
-                player.dontGoDown();
-
-                // Test with ball below the paddle at different positions
-                ball.x = GamePanel.GAME_WIDTH - 100;
-                ball.y = player.y + GamePanel.PADDLE_HEIGHT + offset;
-                nnai.tick(ball, player);
-                if (!player.goUp && player.goDown) {
-                    movedDown = true;
-                    break;
-                }
-            }
         }
 
         // The NNAI should have learned to move the paddle towards the ball
