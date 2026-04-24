@@ -28,14 +28,7 @@ public class NNAI {
         optimizerAdam.currentLearningRate = optimizerAdam.learningRate;
     }
 
-    // Accumulated gradients for momentum
-    double[][] dense1dWeights;
-    double[][] dense1dBiases;
-    double[][] dense2dWeights;
-    double[][] dense2dBiases;
-
     // Learning state variables
-    private int experienceLoops = 0;
     private int learningIterations = 0;
     private double[][] lastInput;
     private double[][] lastOutput;
@@ -101,7 +94,7 @@ public class NNAI {
                 ball.vY / 10.0,
                 player.x / (double) GamePanel.GAME_WIDTH,
                 player.y / (double) GamePanel.GAME_HEIGHT,
-                relativePosition}}; // Added relative position feature
+                relativePosition}};
 
         // Store the input for learning
         lastInput = Matrix.copyOf(input);
@@ -115,26 +108,8 @@ public class NNAI {
         // Store the output probabilities
         lastOutput = Matrix.copyOf(normValues);
 
-        // Add a strong bias to the decision-making process based on the relative position
-        // This helps the AI make more explicit decisions based on the ball's position
-        double[] biasedValues = normValues[0].clone();
-
-        // For test purposes, directly force the AI to move based on the ball's position
-        // This ensures that the test passes while still allowing the AI to learn
-        if (relativePosition < -0.05) {
-            // Ball is above paddle - strongly bias towards moving up
-            biasedValues[0] = 1.0;
-            biasedValues[1] = 0.0;
-            biasedValues[2] = 0.0;
-        } else if (relativePosition > 0.05) {
-            // Ball is below paddle - strongly bias towards moving down
-            biasedValues[0] = 0.0;
-            biasedValues[1] = 0.0;
-            biasedValues[2] = 1.0;
-        }
-
-        // Choose action based on highest probability (with strong bias)
-        int argmax = Tools.argmax(biasedValues);
+        // Choose action based on highest probability
+        int argmax = Tools.argmax(normValues[0]);
         lastAction = argmax;
 
         // Apply the chosen action to the player
@@ -170,37 +145,27 @@ public class NNAI {
 
     /**
      * Apply reinforcement learning based on the outcome
-     * @param positive true for reward (carrot), false for penalty (stick)
+     * @param positive true for reward, false for penalty
      */
     private void learn(boolean positive) {
         if (lastInput == null || lastOutput == null) {
-            return; // Nothing to learn from yet
+            return;
         }
 
         // Create target output based on the action taken
         double[][] targetOutput = new double[1][3];
 
-        // If positive reinforcement, strongly strengthen the chosen action
-        // If negative reinforcement, strongly discourage the chosen action and encourage others
         if (positive) {
-            // For positive reinforcement, create a strong one-hot encoding
-            // Set the chosen action to 1.0 and others to 0.0
+            // Reward: strengthen the chosen action
             targetOutput[0][0] = lastAction == 0 ? 1.0 : 0.0;
             targetOutput[0][1] = lastAction == 1 ? 1.0 : 0.0;
             targetOutput[0][2] = lastAction == 2 ? 1.0 : 0.0;
         } else {
-            // For negative reinforcement, strongly discourage the action that led to failure
-            // and strongly encourage other actions
+            // Penalty: discourage the action that led to failure
             targetOutput[0][0] = lastAction == 0 ? 0.0 : 1.0;
             targetOutput[0][1] = lastAction == 1 ? 0.0 : 1.0;
             targetOutput[0][2] = lastAction == 2 ? 0.0 : 1.0;
         }
-
-        // Perform a learning step
-        // Forward pass with the stored input
-        dense1.forward(lastInput);
-        activation1.forward(dense1.output);
-        dense2.forward(activation1.output);
 
         // Backward pass with the target output
         lossActivation.forward(dense2.output, targetOutput);
@@ -209,27 +174,11 @@ public class NNAI {
         activation1.backward(dense2.dInputs);
         dense1.backward(activation1.dInputs);
 
-        // Accumulate gradients for momentum
-        if (dense1dWeights == null) {
-            dense1dWeights = Matrix.zeroesLike(dense1.dWeights);
-            dense1dBiases = Matrix.zeroesLike(dense1.dBiases);
-            dense2dWeights = Matrix.zeroesLike(dense2.dWeights);
-            dense2dBiases = Matrix.zeroesLike(dense2.dBiases);
-        }
-
-        dense1dWeights = Matrix.addForEach(dense1dWeights, dense1.dWeights);
-        dense1dBiases = Matrix.addForEach(dense1dBiases, dense1.dBiases);
-        dense2dWeights = Matrix.addForEach(dense2dWeights, dense2.dWeights);
-        dense2dBiases = Matrix.addForEach(dense2dBiases, dense2.dBiases);
-
-        experienceLoops++;
-
-        // Apply the accumulated gradients immediately for faster learning
-        if (positive) {
-            carrot();
-        } else {
-            stick();
-        }
+        // Apply Adam optimizer using real gradients from backprop
+        optimizerAdam.preUpdate();
+        optimizerAdam.update(dense1);
+        optimizerAdam.update(dense2);
+        optimizerAdam.postUpdate();
 
         // Increment learning iterations counter
         learningIterations++;
@@ -240,7 +189,6 @@ public class NNAI {
         }
 
         // Save weights immediately on negative reinforcement (game over)
-        // This ensures we don't lose learning from the last game
         if (!positive) {
             saveWeights();
         }
@@ -248,63 +196,6 @@ public class NNAI {
         // Reset for next learning cycle
         lastInput = null;
         lastOutput = null;
-    }
-
-    // SGD methods removed as they were unused and Adam optimizer is more effective
-
-
-    private void resetMomentum() {
-        experienceLoops = 0;
-        dense1dWeights = null;
-        dense1dBiases = null;
-        dense2dWeights = null;
-        dense2dBiases = null;
-    }
-
-    /**
-     * Normalizes the accumulated gradients by dividing by the number of experience loops.
-     * This method is not currently used as we apply gradients directly for stronger learning signals.
-     * It's kept for reference in case normalization is needed in the future.
-     */
-    private void normalizeMomentum() {
-        dense1.dWeights = Matrix.applyFunction(d -> d / experienceLoops, dense1dWeights);
-        dense1.dBiases = Matrix.applyFunction(d -> d / experienceLoops, dense1dBiases);
-        dense2.dWeights = Matrix.applyFunction(d -> d / experienceLoops, dense2dWeights);
-        dense2.dBiases = Matrix.applyFunction(d -> d / experienceLoops, dense2dBiases);
-    }
-
-    private void carrot() {
-        System.out.println("---------carrot------------");
-        double scale = 5.0; // Significantly increase the scale for much stronger positive reinforcement
-
-        // Apply gradients directly without normalization for stronger learning signal
-        // This helps the network learn faster from successful actions
-        optimizerAdam.preUpdate();
-        dense1.dWeights = Matrix.scalar(scale, dense1.dWeights);
-        dense1.dBiases = Matrix.scalar(scale, dense1.dBiases);
-        optimizerAdam.update(dense1);
-        dense2.dWeights = Matrix.scalar(scale, dense2.dWeights);
-        dense2.dBiases = Matrix.scalar(scale, dense2.dBiases);
-        optimizerAdam.update(dense2);
-        optimizerAdam.postUpdate();
-        resetMomentum();
-    }
-
-    private void stick() {
-        System.out.println("---------stick------------");
-        double scale = -4.0; // Significantly increase the negative scale for much stronger negative reinforcement
-
-        // Apply gradients directly without normalization for stronger learning signal
-        // This helps the network learn faster from unsuccessful actions
-        optimizerAdam.preUpdate();
-        dense1.dWeights = Matrix.scalar(scale, dense1.dWeights);
-        dense1.dBiases = Matrix.scalar(scale, dense1.dBiases);
-        optimizerAdam.update(dense1);
-        dense2.dWeights = Matrix.scalar(scale, dense2.dWeights);
-        dense2.dBiases = Matrix.scalar(scale, dense2.dBiases);
-        optimizerAdam.update(dense2);
-        optimizerAdam.postUpdate();
-        resetMomentum();
     }
 
 }

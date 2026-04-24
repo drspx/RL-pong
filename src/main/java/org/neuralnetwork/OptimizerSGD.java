@@ -7,7 +7,7 @@ public class OptimizerSGD {
 
     public void updateParams(DenseLayer layer) {
 
-        layer.weights = Matrix.applyFunction((n, m) -> -learningRate * n+m, layer.dWeights, layer.weights);
-        layer.bias = (Matrix.applyFunction((n, m) -> -learningRate * n+m, layer.dBiases, layer.bias));
+        layer.weights = Matrix.applyFunction((d, w) -> w - learningRate * d, layer.dWeights, layer.weights);
+        layer.bias = Matrix.applyFunction((d, b) -> b - learningRate * d, layer.dBiases, layer.bias);
     }
 }

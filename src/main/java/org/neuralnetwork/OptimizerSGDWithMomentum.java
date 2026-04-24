@@ -28,12 +28,11 @@ public class OptimizerSGDWithMomentum {
             layer.biasMomentums = Matrix.zeroesLike(layer.bias);
         }
 
-        double[][] scalar = Matrix.scalar(momentum, layer.weightMomentums);
-        double[][] scalar1 = Matrix.scalar(currentLearningRate, layer.dWeights);
+        layer.weightMomentums = Matrix.addForEach(
+                Matrix.scalar(momentum, layer.weightMomentums),
+                Matrix.scalar(currentLearningRate, layer.dWeights));
 
-        layer.weightMomentums = Matrix.applyFunction((a, b) -> (a - b), scalar, scalar1);
-
-        layer.weights = Matrix.applyFunction((n, m) -> -currentLearningRate * n + m, layer.dWeights, layer.weights);
-        layer.bias = (Matrix.applyFunction((n, m) -> -currentLearningRate * n + m, layer.dBiases, layer.bias));
+        layer.weights = Matrix.applyFunction((d, w) -> w - d, layer.weightMomentums, layer.weights);
+        layer.bias = Matrix.applyFunction((d, b) -> b - d, Matrix.scalar(currentLearningRate, layer.dBiases), layer.bias);
     }
 }

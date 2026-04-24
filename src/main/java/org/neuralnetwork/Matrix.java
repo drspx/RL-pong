@@ -108,9 +108,9 @@ public class Matrix {
     public static double[][] reshape(double[] input, int dim1, int dim2) {
         double[][] reshaped = new double[dim1][dim2];
         int index = 0;
-        for (int i = 0; i < reshaped[0].length; i++) {
-            for (int j = 0; j < reshaped.length; j++) {
-                reshaped[j][i] = input[index++];
+        for (int i = 0; i < reshaped.length; i++) {
+            for (int j = 0; j < reshaped[0].length; j++) {
+                reshaped[i][j] = input[index++];
             }
         }
         return reshaped;
