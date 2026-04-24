@@ -178,8 +178,9 @@ public class NNAI {
                 hiddenGrad += grads[j] * dense2.weights[k][j];
             }
             // Update layer 1: weights [7][8], bias [1][8]
+            // lastInput is [1][7], so input[i] = lastInput[0][i]
             for (int i = 0; i < 7; i++) {
-                dense1.weights[i][k] += lr * hiddenGrad * lastInput[i][0];
+                dense1.weights[i][k] += lr * hiddenGrad * lastInput[0][i];
             }
             dense1.bias[0][k] += lr * hiddenGrad;
         }
