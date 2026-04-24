@@ -134,10 +134,6 @@ public class NNAI {
         if (gamePanel.stats.didPlayer2JustHitBall()) {
             // Positive reinforcement - the AI hit the ball
             learn(true);
-        } 
-        else if (gamePanel.stats.player1WonLastRound) {
-            // Negative reinforcement - the AI missed the ball
-            learn(false);
         }
     }
 
