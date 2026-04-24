@@ -148,28 +148,31 @@ public class NNAI {
             return;
         }
 
-        // Direct weight update: strongly reinforce or penalize the chosen action
+        // Policy gradient: reinforce the chosen action
         double lr = 0.5;
-        double[] grads = new double[3];
+        double reward = positive ? 1.0 : -1.0;
 
+        // For each output neuron, adjust weights to make chosen action more likely
         for (int j = 0; j < 3; j++) {
-            double target = lastAction == j ? (positive ? 1.0 : 0.0) : (positive ? 0.0 : 1.0);
-            double output = lastOutput[0][j];
-            double error = target - output;
-            grads[j] = error * output; // softmax derivative
+            boolean isChosen = (j == lastAction);
+            // Gradient: if chosen, push output toward 1; if not chosen, push toward 0
+            double target = isChosen ? 1.0 : 0.0;
+            double grad = reward * (target - lastOutput[0][j]);
 
-            // Update layer 2: weights [8][3], bias [1][3]
+            // Update layer 2 weights
             for (int k = 0; k < 8; k++) {
-                dense2.weights[k][j] += lr * grads[j] * dense1.output[0][k];
+                dense2.weights[k][j] += lr * grad * dense1.output[0][k];
             }
-            dense2.bias[0][j] += lr * grads[j];
+            dense2.bias[0][j] += lr * grad;
         }
 
         // Backprop to layer 1
         for (int k = 0; k < 8; k++) {
             double hiddenGrad = 0;
             for (int j = 0; j < 3; j++) {
-                hiddenGrad += grads[j] * dense2.weights[k][j];
+                boolean isChosen = (j == lastAction);
+                double target = isChosen ? 1.0 : 0.0;
+                hiddenGrad += reward * (target - lastOutput[0][j]) * dense2.weights[k][j];
             }
             for (int i = 0; i < 7; i++) {
                 dense1.weights[i][k] += lr * hiddenGrad * lastInput[0][i];

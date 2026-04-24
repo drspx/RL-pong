@@ -124,7 +124,7 @@ public class Matrix {
         double[][] weights = new double[inputSize][neurons];
         for (int i = 0; i < inputSize; i++) {
             for (int j = 0; j < neurons; j++) {
-                weights[i][j] = 1 * (Math.random() - 0.5);
+                weights[i][j] = 2.0 * (Math.random() - 0.5);
             }
         }
         return weights;
