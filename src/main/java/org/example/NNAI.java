@@ -152,11 +152,10 @@ public class NNAI {
             return;
         }
 
-        // Policy gradient: adjust output logits based on reward
-        double lr = 0.05;
-
-        // Compute target: push chosen action up on reward, down on penalty
+        // Direct weight update: strongly reinforce or penalize the chosen action
+        double lr = 0.5;
         double[] grads = new double[3];
+
         for (int j = 0; j < 3; j++) {
             double target = lastAction == j ? (positive ? 1.0 : 0.0) : (positive ? 0.0 : 1.0);
             double output = lastOutput[0][j];
@@ -164,21 +163,18 @@ public class NNAI {
             grads[j] = error * output; // softmax derivative
 
             // Update layer 2: weights [8][3], bias [1][3]
-            // dense1.output is [1][8], so hidden[k] = dense1.output[0][k]
             for (int k = 0; k < 8; k++) {
                 dense2.weights[k][j] += lr * grads[j] * dense1.output[0][k];
             }
             dense2.bias[0][j] += lr * grads[j];
         }
 
-        // Backprop to layer 1: hidden_grad[k] = sum_j(grads[j] * w2[k][j])
+        // Backprop to layer 1
         for (int k = 0; k < 8; k++) {
             double hiddenGrad = 0;
             for (int j = 0; j < 3; j++) {
                 hiddenGrad += grads[j] * dense2.weights[k][j];
             }
-            // Update layer 1: weights [7][8], bias [1][8]
-            // lastInput is [1][7], so input[i] = lastInput[0][i]
             for (int i = 0; i < 7; i++) {
                 dense1.weights[i][k] += lr * hiddenGrad * lastInput[0][i];
             }

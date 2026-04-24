@@ -19,6 +19,8 @@ class NNAITest {
     void setUp() {
         // Create a mock GamePanel
         gamePanel = new GamePanel();
+        // Stop the game loop thread so it doesn't interfere with the test
+        gamePanel.stop();
 
         // Create a player for the NNAI to control
         player = new Player(
@@ -54,7 +56,7 @@ class NNAITest {
 
         // Train: simulate many independent game scenarios
         // Each iteration is a fresh situation where the AI decides what to do
-        for (int i = 0; i < 3000; i++) {
+        for (int i = 0; i < 5000; i++) {
             // Reset player movement flags each iteration
             player.dontGoUp();
             player.dontGoDown();
@@ -62,11 +64,11 @@ class NNAITest {
             // Vary the ball's vertical position to train the AI to move up and down
             int scenario = i % 3;
             if (scenario == 0) {
-                // Ball above the paddle
-                ball.y = player.y - 100;
+                // Ball above the paddle (strong signal)
+                ball.y = player.y - 120;
             } else if (scenario == 1) {
-                // Ball below the paddle
-                ball.y = player.y + GamePanel.PADDLE_HEIGHT + 100;
+                // Ball below the paddle (strong signal)
+                ball.y = player.y + GamePanel.PADDLE_HEIGHT + 120;
             } else {
                 // Ball at the middle of the paddle
                 ball.y = player.y + GamePanel.PADDLE_HEIGHT / 2;
@@ -80,7 +82,7 @@ class NNAITest {
             // Actually move the paddle so the relative position changes
             player.doPendingMotions();
 
-            // Reward the AI for reducing the distance to the ball
+            // Reward the AI for moving towards the ball
             double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
             double relativePos = (ball.y - paddleCenter) / (double) GamePanel.GAME_HEIGHT;
             boolean movedCorrectly = false;

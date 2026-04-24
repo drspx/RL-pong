@@ -23,6 +23,7 @@ public class GamePanel extends JPanel implements Runnable {
 
     private List<Entity> entities = new ArrayList<>();
     public static boolean gameOver = false;
+    public volatile boolean running = true;
 
     private boolean isAIPlaying = true;
     private AI ai = new AI();
@@ -84,7 +85,7 @@ public class GamePanel extends JPanel implements Runnable {
     @Override
     public void run() {
         long lastTick = System.currentTimeMillis();
-        while (true) {
+        while (running) {
             if ((System.currentTimeMillis() - lastTick) > 20
                     || (doubleTime && (System.currentTimeMillis() - lastTick) > 1)
                     || tripleTime) {
@@ -92,6 +93,10 @@ public class GamePanel extends JPanel implements Runnable {
                 tick();
             }
         }
+    }
+
+    public void stop() {
+        running = false;
     }
 
     private void tick() {
