@@ -54,20 +54,19 @@ class NNAITest {
 
         // Train: simulate many independent game scenarios
         // Each iteration is a fresh situation where the AI decides what to do
-        for (int i = 0; i < 2000; i++) {
+        for (int i = 0; i < 3000; i++) {
             // Reset player movement flags each iteration
             player.dontGoUp();
             player.dontGoDown();
 
             // Vary the ball's vertical position to train the AI to move up and down
-            // Use extreme positions so the relative position feature is clear
             int scenario = i % 3;
             if (scenario == 0) {
                 // Ball above the paddle
-                ball.y = player.y - 80;
+                ball.y = player.y - 100;
             } else if (scenario == 1) {
                 // Ball below the paddle
-                ball.y = player.y + GamePanel.PADDLE_HEIGHT + 80;
+                ball.y = player.y + GamePanel.PADDLE_HEIGHT + 100;
             } else {
                 // Ball at the middle of the paddle
                 ball.y = player.y + GamePanel.PADDLE_HEIGHT / 2;
@@ -78,7 +77,10 @@ class NNAITest {
             // Let the NNAI make a decision
             nnai.tick(ball, player);
 
-            // Reward the AI for moving towards the ball
+            // Actually move the paddle so the relative position changes
+            player.doPendingMotions();
+
+            // Reward the AI for reducing the distance to the ball
             double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
             double relativePos = (ball.y - paddleCenter) / (double) GamePanel.GAME_HEIGHT;
             boolean movedCorrectly = false;

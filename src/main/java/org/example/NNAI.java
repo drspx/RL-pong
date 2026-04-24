@@ -152,33 +152,36 @@ public class NNAI {
             return;
         }
 
-        // Create target output based on the action taken
-        double[][] targetOutput = new double[1][3];
+        // Policy gradient: adjust output logits based on reward
+        double lr = 0.05;
 
-        if (positive) {
-            // Reward: strengthen the chosen action
-            targetOutput[0][0] = lastAction == 0 ? 1.0 : 0.0;
-            targetOutput[0][1] = lastAction == 1 ? 1.0 : 0.0;
-            targetOutput[0][2] = lastAction == 2 ? 1.0 : 0.0;
-        } else {
-            // Penalty: discourage the action that led to failure
-            targetOutput[0][0] = lastAction == 0 ? 0.0 : 1.0;
-            targetOutput[0][1] = lastAction == 1 ? 0.0 : 1.0;
-            targetOutput[0][2] = lastAction == 2 ? 0.0 : 1.0;
+        // Compute target: push chosen action up on reward, down on penalty
+        double[] grads = new double[3];
+        for (int j = 0; j < 3; j++) {
+            double target = lastAction == j ? (positive ? 1.0 : 0.0) : (positive ? 0.0 : 1.0);
+            double output = lastOutput[0][j];
+            double error = target - output;
+            grads[j] = error * output; // softmax derivative
+
+            // Update layer 2: weights [8][3], bias [1][3]
+            for (int k = 0; k < 8; k++) {
+                dense2.weights[k][j] += lr * grads[j] * dense1.output[k][0];
+            }
+            dense2.bias[0][j] += lr * grads[j];
         }
 
-        // Backward pass with the target output
-        lossActivation.forward(dense2.output, targetOutput);
-        lossActivation.backward(lossActivation.output, targetOutput);
-        dense2.backward(lossActivation.dInputs);
-        activation1.backward(dense2.dInputs);
-        dense1.backward(activation1.dInputs);
-
-        // Apply Adam optimizer using real gradients from backprop
-        optimizerAdam.preUpdate();
-        optimizerAdam.update(dense1);
-        optimizerAdam.update(dense2);
-        optimizerAdam.postUpdate();
+        // Backprop to layer 1: hidden_grad[k] = sum_j(grads[j] * w2[k][j])
+        for (int k = 0; k < 8; k++) {
+            double hiddenGrad = 0;
+            for (int j = 0; j < 3; j++) {
+                hiddenGrad += grads[j] * dense2.weights[k][j];
+            }
+            // Update layer 1: weights [7][8], bias [1][8]
+            for (int i = 0; i < 7; i++) {
+                dense1.weights[i][k] += lr * hiddenGrad * lastInput[i][0];
+            }
+            dense1.bias[0][k] += lr * hiddenGrad;
+        }
 
         // Increment learning iterations counter
         learningIterations++;
