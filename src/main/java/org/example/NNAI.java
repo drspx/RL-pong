@@ -164,8 +164,9 @@ public class NNAI {
             grads[j] = error * output; // softmax derivative
 
             // Update layer 2: weights [8][3], bias [1][3]
+            // dense1.output is [1][8], so hidden[k] = dense1.output[0][k]
             for (int k = 0; k < 8; k++) {
-                dense2.weights[k][j] += lr * grads[j] * dense1.output[k][0];
+                dense2.weights[k][j] += lr * grads[j] * dense1.output[0][k];
             }
             dense2.bias[0][j] += lr * grads[j];
         }
