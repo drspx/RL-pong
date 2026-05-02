@@ -36,11 +36,12 @@ public class NNAI {
 
     private static final String WEIGHTS_FILE = "nnai_weights.ser";
     private static final int REPLAY_SIZE = 10000;
-    private static final int TRAIN_EVERY = 25; // Train more frequently
-    private static final int TRAIN_EPOCHS = 15;
+    private static final int TRAIN_EVERY = 10; // Train every tick for faster learning
+    private static final int TRAIN_EPOCHS = 10;
     private static final int BATCH_SIZE = 64;
-    private static final double LEARNING_RATE = 0.005;
+    private static final double LEARNING_RATE = 0.01;
     private static final double MOMENTUM = 0.9;
+    private static final int BUFFER_RESET_INTERVAL = 500; // Reset buffer every 500 ticks
 
     private final GamePanel gamePanel;
 
@@ -90,7 +91,7 @@ public class NNAI {
     public NNAI(GamePanel gamePanel) {
         this.gamePanel = gamePanel;
         
-        // Delete old broken weights
+        // Delete old weights for fresh start
         Path oldWeights = Path.of(WEIGHTS_FILE);
         if (Files.exists(oldWeights)) {
             try { Files.delete(oldWeights); } catch (IOException ignored) {}
@@ -173,6 +174,13 @@ public class NNAI {
         replayActions[idx] = teacherAction;
         replayHead++;
         if (replayCount < REPLAY_SIZE) replayCount++;
+
+        // Reset buffer periodically to avoid overfitting to stale data
+        if (replayHead > 0 && replayHead % REPLAY_SIZE == 0) {
+            replayCount = 0;
+            replayHead = 0;
+            System.out.println("NNAI: Buffer reset — starting fresh cycle");
+        }
 
         // ─── Train periodically ──────────────────────────────────────
         if (tickCount % TRAIN_EVERY == 0 && replayCount >= BATCH_SIZE) {
@@ -322,8 +330,8 @@ public class NNAI {
             }
 
             double diff = predictedY - paddleCenter;
-            if (diff < -8) return 0; // Move up
-            if (diff > 8) return 2;  // Move down
+            if (diff < -40) return 0; // Move up (wider margin for clearer learning signal)
+            if (diff > 40) return 2;  // Move down
             return 1; // Stay still
         }
     }
