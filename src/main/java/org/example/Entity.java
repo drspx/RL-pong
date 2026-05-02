@@ -5,6 +5,10 @@ import java.util.List;
 
 public class Entity extends Rectangle {
 
+    // TODO-6: Fix paddle movement — both goUp and goDown can be true simultaneously
+    // When both are true, doPendingMotions() moves up then down = net zero movement
+    // Fix: Add a direction enum or use exclusive flags
+
     public Color paint;
 
     boolean goUp = false;
@@ -39,10 +43,9 @@ public class Entity extends Rectangle {
     public static final int MOVE_SPEED = 20;
 
     public void doPendingMotions() {
-        if (goUp && this.y>=0) {
+        if (goUp && !goDown && this.y>=0) {
             y = y - MOVE_SPEED;
-        }
-        if (goDown && this.y+GamePanel.PADDLE_HEIGHT<=GamePanel.GAME_HEIGHT) {
+        } else if (goDown && !goUp && this.y+GamePanel.PADDLE_HEIGHT<=GamePanel.GAME_HEIGHT) {
             y = y + MOVE_SPEED;
         }
     }

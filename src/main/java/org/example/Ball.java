@@ -4,6 +4,16 @@ import java.awt.*;
 
 public class Ball extends Entity {
 
+    // TODO-3: Fix ball physics for better AI training
+    // Current issues:
+    //   - Ball speed multiplier (x5) is too fast for paddle (x15)
+    //   - Ball doesn't accelerate on paddle hit (no speed increase)
+    //   - Ball bounces off walls with 1.02 multiplier (gains speed infinitely)
+    //   - Ball speed is random at start (sometimes too fast, sometimes too slow)
+    // Fix: Use consistent ball speed (e.g., 3px/tick), paddle at 15px/tick
+    // Fix: Add speed increase on paddle hit (e.g., +0.5px/tick per hit)
+    // Fix: Cap max ball speed to prevent unplayable situations
+
     public boolean isOut = false;
 
     double vX;
