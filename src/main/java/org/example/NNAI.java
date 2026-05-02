@@ -30,7 +30,7 @@ public class NNAI {
     // Adam optimizer — FIXED: now actually used for weight updates
     OptimizerAdam optimizer = new OptimizerAdam();
     {
-        optimizer.learningRate = 0.001;
+        optimizer.learningRate = 0.01;
         optimizer.currentLearningRate = optimizer.learningRate;
     }
 
