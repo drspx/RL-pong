@@ -36,7 +36,7 @@ public class Entity extends Rectangle {
         goDown = false;
     }
 
-    public static final int MOVE_SPEED = 15;
+    public static final int MOVE_SPEED = 20;
 
     public void doPendingMotions() {
         if (goUp && this.y>=0) {

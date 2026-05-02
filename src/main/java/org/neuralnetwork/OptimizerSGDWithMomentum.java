@@ -8,8 +8,6 @@ public class OptimizerSGDWithMomentum {
     public double iterations = 0;
 
     public double momentum = 0.9;
-    private double[] weightMomentum;
-    private double[][] biasMomentum;
 
     public void preUpdateParameters() {
         if (decay != 0) {
@@ -21,18 +19,22 @@ public class OptimizerSGDWithMomentum {
         ++iterations;
     }
 
-
     public void updateParamsWithMomentum(DenseLayer layer) {
         if (layer.weightMomentums == null) {
             layer.weightMomentums = Matrix.zeroesLike(layer.weights);
             layer.biasMomentums = Matrix.zeroesLike(layer.bias);
         }
 
+        // Weight momentum
         layer.weightMomentums = Matrix.addForEach(
                 Matrix.scalar(momentum, layer.weightMomentums),
                 Matrix.scalar(currentLearningRate, layer.dWeights));
+        layer.weights = Matrix.applyFunction((m, w) -> w - m, layer.weightMomentums, layer.weights);
 
-        layer.weights = Matrix.applyFunction((d, w) -> w - d, layer.weightMomentums, layer.weights);
-        layer.bias = Matrix.applyFunction((d, b) -> b - d, Matrix.scalar(currentLearningRate, layer.dBiases), layer.bias);
+        // Bias momentum (fixed: was using plain SGD, now uses momentum)
+        layer.biasMomentums = Matrix.addForEach(
+                Matrix.scalar(momentum, layer.biasMomentums),
+                Matrix.scalar(currentLearningRate, layer.dBiases));
+        layer.bias = Matrix.applyFunction((m, b) -> b - m, layer.biasMomentums, layer.bias);
     }
 }

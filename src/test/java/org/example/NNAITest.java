@@ -73,8 +73,8 @@ class NNAITest {
         double[][] initialW1 = Matrix.copyOf(nnai.dense1.weights);
         double[][] initialW2 = Matrix.copyOf(nnai.dense2.weights);
 
-        // Train with dense per-tick rewards (no learnFromRound needed)
-        for (int i = 0; i < 50; i++) {
+        // Collect data from teacher and trigger training
+        for (int i = 0; i < 500; i++) {
             player.dontGoUp();
             player.dontGoDown();
             ball.y = player.y + (i % 2 == 0 ? -100 : 100);
@@ -82,9 +82,10 @@ class NNAITest {
             nnai.tick(ball, player);
         }
 
+        // Check that weights were trained (changed from initial)
         double[][] finalW1 = nnai.dense1.weights;
         double[][] finalW2 = nnai.dense2.weights;
-        assertFalse(Matrix.areEqual(initialW1, finalW1), "Dense1 weights should change");
-        assertFalse(Matrix.areEqual(initialW2, finalW2), "Dense2 weights should change");
+        assertFalse(Matrix.areEqual(initialW1, finalW1), "Dense1 weights should change after training");
+        assertFalse(Matrix.areEqual(initialW2, finalW2), "Dense2 weights should change after training");
     }
 }

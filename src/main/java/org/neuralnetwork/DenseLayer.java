@@ -40,10 +40,28 @@ public class DenseLayer {
         return output;
     }
 
+    /**
+     * Backward pass — accumulates gradients into dWeights/dBiases.
+     * Call resetGradients() after optimizer finishes.
+     */
     public void backward(double[][] dValues) {
-        this.dWeights = dot(transpose(this.input), dValues);
-        this.dBiases = sumAxis0(dValues);
+        double[][] dw = dot(transpose(this.input), dValues);
+        double[][] db = sumAxis0(dValues);
+
+        if (this.dWeights == null) {
+            this.dWeights = dw;
+            this.dBiases = db;
+        } else {
+            this.dWeights = Matrix.addForEach(this.dWeights, dw);
+            this.dBiases = Matrix.addForEach(this.dBiases, db);
+        }
         this.dInputs = dot(dValues, transpose(this.weights));
+    }
+
+    /** Zero out accumulated gradients. Call after optimizer step. */
+    public void resetGradients() {
+        this.dWeights = zeroesLike(this.dWeights);
+        this.dBiases = zeroesLike(this.dBiases);
     }
 
     public void optimizeWeights(double[][] doubles) {
@@ -53,5 +71,4 @@ public class DenseLayer {
     public void optimizeBiases(double[][] doubles) {
         this.bias = Matrix.applyFunction((n, m) -> n * m, doubles, bias);
     }
-
 }
