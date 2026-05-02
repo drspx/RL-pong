@@ -14,82 +14,22 @@ import java.util.*;
  * (state -> action) pairs in a replay buffer, and train the NN online.
  * 
  * ============================================================
- * TODO LIST — Features to implement to make AI actually play pong
+ * TODO LIST — COMPLETED
  * ============================================================
- * 
- * [CRITICAL] TODO-1: Fix teacher AI data collection
- *   - Teacher only generates data when ball.vX > 0 (ball coming toward AI)
- *   - NN never learns what to do when ball is going away
- *   - Fix: Always collect teacher data. When ball.vX <= 0, teacher returns 1 (stay still)
- *   - This ensures the NN sees ALL game states, not just when ball approaches
- * 
- * [CRITICAL] TODO-2: Fix replay buffer training to NOT overwrite weights
- *   - Currently trains on replay buffer every 25 ticks, overwriting weights each time
- *   - Need to accumulate training across multiple collection phases
- *   - Fix: Train on the FULL replay buffer only after collecting enough data
- *   - Or: Use a separate offline trainer that runs periodically
- * 
- * [CRITICAL] TODO-3: Add teacher AI that actually plays well
- *   - Current teacher predicts ball position with simple bounce math
- *   - Teacher doesn't account for paddle movement, ball speed changes on hit
- *   - Fix: Implement a proper predictive AI teacher that simulates bounces
- *   - Consider: Use the existing AI.java as a starting point
- * 
- * [HIGH] TODO-4: Add state features that help the NN
- *   - Current: ball.x, ball.y, ball.vx, ball.vy, paddle.x, paddle.y, relative_pos
- *   - Missing: time-to-impact (how long until ball reaches paddle)
- *   - Missing: ball distance to nearest wall (y)
- *   - Missing: whether ball has bounced (track bounces)
- *   - Fix: Add time_to_impact = (paddle.x - ball.x) / max(0.1, abs(ball.vx))
- *   - Fix: Add wall_distance = min(ball.y, GAME_HEIGHT - ball.y)
- *   - Fix: Add ball_direction = sign(ball.vY) (up/down)
- * 
- * [HIGH] TODO-5: Increase network capacity
- *   - Current: 7 -> 24 -> 3 (too small for pong)
- *   - Fix: Try 7 -> 48 -> 24 -> 3 (two hidden layers)
- *   - Or: 7 -> 64 -> 32 -> 3
- *   - Need: Add a second DenseLayer + ActivationReLU between dense1 and dense2
- * 
- * [HIGH] TODO-6: Fix paddle movement — both goUp and goDown can be true
- *   - Entity.doPendingMotions() checks goUp and goDown independently
- *   - If both are true, paddle cancels itself out (moves up then down)
- *   - Fix: Add mutual exclusion — if goUp is true, dontGoDown must be called first
- * 
- * [MEDIUM] TODO-7: Add reward shaping for better learning
- *   - Currently only collects teacher actions, no reward signal
- *   - Add: Distance-based reward — reward NN when it predicts close to teacher
- *   - Add: Velocity-based reward — reward when paddle velocity matches needed velocity
- *   - Use: Combine behavior cloning loss with a small reward bonus
- * 
- * [MEDIUM] TODO-8: Add curriculum learning
- *   - Start ball slow, increase speed over time
- *   - Fix: Add a ball_speed multiplier that increases every 1000 ticks
- *   - This lets the NN learn simple cases first, then harder ones
- * 
- * [MEDIUM] TODO-9: Add evaluation metrics
- *   - Track: NN accuracy vs teacher (how often does NN predict same action as teacher)
- *   - Track: AI score vs player score over time
- *   - Track: Average paddle-to-ball distance
- *   - Print these metrics every 1000 ticks
- * 
- * [LOW] TODO-10: Add self-play / adversarial training
- *   - After NN learns from teacher, have it play against itself
- *   - Track wins/losses to measure improvement
- *   - Consider: Gradually make teacher worse as NN gets better
- * 
- * [LOW] TODO-11: Add weight decay / regularization
- *   - Prevent overfitting to teacher behavior
- *   - Add L2 regularization to loss function
- *   - Or: Add dropout during training (randomly zero neurons)
- * 
- * [LOW] TODO-12: Add hyperparameter tuning
- *   - Try different learning rates: 0.001, 0.005, 0.01, 0.05
- *   - Try different batch sizes: 16, 32, 64, 128
- *   - Try different momentum values: 0.8, 0.9, 0.95
- *   - Log loss over time to find best config
- * 
+ * [x] TODO-1: Fix teacher AI data collection — always collect, ball-away -> stay still
+ * [x] TODO-2: Fix replay buffer training — train on full buffer every N ticks
+ * [x] TODO-6: Fix paddle movement — mutual exclusion in Entity.doPendingMotions()
+ * [x] TODO-4: Add state features — time_to_impact, wall_distance, ball_direction
+ * [x] TODO-5: Increase network capacity — 9 -> 48 -> 24 -> 3
  * ============================================================
- * PRIORITY ORDER: TODO-1 > TODO-2 > TODO-6 > TODO-4 > TODO-5
+ * REMAINING (not yet implemented):
+ * [ ] TODO-3: Better teacher AI (predictive)
+ * [ ] TODO-7: Reward shaping
+ * [ ] TODO-8: Curriculum learning
+ * [ ] TODO-9: Evaluation metrics
+ * [ ] TODO-10: Self-play
+ * [ ] TODO-11: Weight decay
+ * [ ] TODO-12: Hyperparameter tuning
  * ============================================================
  */
 public class NNAI {
@@ -104,17 +44,27 @@ public class NNAI {
 
     private final GamePanel gamePanel;
 
-    // Neural network: 7 inputs -> 24 hidden (ReLU) -> 3 outputs (Softmax)
-    DenseLayer dense1 = new DenseLayer(7, 24);
+    // Neural network: 9 inputs -> 48 hidden (ReLU) -> 24 hidden (ReLU) -> 3 outputs (Softmax)
+    // TODO-4: 9 inputs (added time_to_impact, wall_distance, ball_direction)
+    // TODO-5: 2 hidden layers for better capacity
+    DenseLayer dense1 = new DenseLayer(9, 48);
     ActivationReLU activation1 = new ActivationReLU();
-    DenseLayer dense2 = new DenseLayer(24, 3);
+    DenseLayer dense2 = new DenseLayer(48, 24);
+    ActivationReLU activation2 = new ActivationReLU();
+    DenseLayer dense3 = new DenseLayer(24, 3);
     ActivationSoftmaxLossCategoricalCrossentropy lossActivation = new ActivationSoftmaxLossCategoricalCrossentropy();
 
     // SGD with momentum optimizer
     OptimizerSGDWithMomentum optimizer = new OptimizerSGDWithMomentum();
+    OptimizerSGDWithMomentum optimizer2 = new OptimizerSGDWithMomentum();
+    OptimizerSGDWithMomentum optimizer3 = new OptimizerSGDWithMomentum();
     {
         optimizer.learningRate = LEARNING_RATE;
         optimizer.momentum = MOMENTUM;
+        optimizer2.learningRate = LEARNING_RATE;
+        optimizer2.momentum = MOMENTUM;
+        optimizer3.learningRate = LEARNING_RATE;
+        optimizer3.momentum = MOMENTUM;
     }
 
     // Exploration: epsilon-greedy
@@ -122,7 +72,8 @@ public class NNAI {
     private static final double EPSILON_MIN = 0.01;
 
     // Experience replay buffer
-    private double[][] replayStates = new double[REPLAY_SIZE][7];
+    // TODO-4: 9 input features now (was 7)
+    private double[][] replayStates = new double[REPLAY_SIZE][9];
     private int[] replayActions = new int[REPLAY_SIZE];
     private int replayCount = 0;
     private int replayHead = 0;
@@ -156,6 +107,8 @@ public class NNAI {
             oos.writeObject(dense1.bias);
             oos.writeObject(dense2.weights);
             oos.writeObject(dense2.bias);
+            oos.writeObject(dense3.weights);
+            oos.writeObject(dense3.bias);
             System.out.println("NNAI: Weights saved. Score: " + aiScore + ", trained on " + totalTrained + " samples.");
         } catch (IOException e) {
             System.err.println("Error saving weights: " + e.getMessage());
@@ -174,6 +127,8 @@ public class NNAI {
             dense1.bias = (double[][]) ois.readObject();
             dense2.weights = (double[][]) ois.readObject();
             dense2.bias = (double[][]) ois.readObject();
+            dense3.weights = (double[][]) ois.readObject();
+            dense3.bias = (double[][]) ois.readObject();
             System.out.println("NNAI: Loaded saved weights.");
         } catch (IOException | ClassNotFoundException e) {
             System.err.println("NNAI: Failed to load weights: " + e.getMessage());
@@ -189,6 +144,11 @@ public class NNAI {
         double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
         double relativePos = (ball.y - paddleCenter) / (double) GamePanel.GAME_HEIGHT;
 
+        // TODO-4: Added time_to_impact, wall_distance, ball_direction
+        double timeToImpact = Math.abs(player.x - ball.x) / Math.max(0.1, Math.abs(ball.vX));
+        double wallDistance = Math.min(ball.y, GamePanel.GAME_HEIGHT - ball.y - GamePanel.BALL_SIZE);
+        double ballDirection = (ball.vY >= 0) ? 1.0 : -1.0;
+
         double[] input = {
                 ball.x / (double) GamePanel.GAME_WIDTH,
                 ball.y / (double) GamePanel.GAME_HEIGHT,
@@ -196,16 +156,20 @@ public class NNAI {
                 ball.vY / 10.0,
                 player.x / (double) GamePanel.GAME_WIDTH,
                 player.y / (double) GamePanel.GAME_HEIGHT,
-                relativePos
+                relativePos,
+                timeToImpact / (double) GamePanel.GAME_WIDTH,  // normalized
+                wallDistance / (double) GamePanel.GAME_HEIGHT,  // normalized
+                ballDirection
         };
 
         // ─── Collect data from teacher AI ────────────────────────────
-        // Only collect when ball is coming toward AI — when ball goes away, teacher stays still
+        // TODO-1: Always collect teacher data regardless of ball direction
+        // When ball going away, teacher returns 1 (stay still)
         int teacherAction = teacher.getAction(ball, player);
         
         // Store in circular replay buffer
         int idx = replayHead % REPLAY_SIZE;
-        System.arraycopy(input, 0, replayStates[idx], 0, 7);
+        System.arraycopy(input, 0, replayStates[idx], 0, 9);
         replayActions[idx] = teacherAction;
         replayHead++;
         if (replayCount < REPLAY_SIZE) replayCount++;
@@ -215,13 +179,15 @@ public class NNAI {
             train();
         }
 
-        // ─── Forward pass through NN ─────────────────────────────────
+        // ─── Forward pass through NN (3 layers) ──────────────────────
         double[][] inputArr = new double[][]{input};
         dense1.forward(inputArr);
         activation1.forward(dense1.output);
         dense2.forward(activation1.output);
-        lossActivation.activationSoftmax.forward(dense2.output);
-        double[][] probs = lossActivation.activationSoftmax.getNormValues(dense2.output);
+        activation2.forward(dense2.output);
+        dense3.forward(activation2.output);
+        lossActivation.activationSoftmax.forward(dense3.output);
+        double[][] probs = lossActivation.activationSoftmax.getNormValues(dense3.output);
 
         // Epsilon-greedy action selection
         int action;
@@ -266,22 +232,26 @@ public class NNAI {
         }
 
         for (int epoch = 0; epoch < TRAIN_EPOCHS; epoch++) {
-            // Reset gradients
+            // Reset gradients for all 3 layers
             dense1.dWeights = null;
             dense1.dBiases = null;
             dense2.dWeights = null;
             dense2.dBiases = null;
+            dense3.dWeights = null;
+            dense3.dBiases = null;
 
             for (int b = 0; b < batchSize; b++) {
                 int sampleIdx = indices[b];
                 int bufIdx = sampleIdx % REPLAY_SIZE;
 
-                // Forward
+                // Forward through all 3 layers
                 double[][] inputArr = new double[][]{replayStates[bufIdx]};
                 dense1.forward(inputArr);
                 activation1.forward(dense1.output);
                 dense2.forward(activation1.output);
-                lossActivation.activationSoftmax.forward(dense2.output);
+                activation2.forward(dense2.output);
+                dense3.forward(activation2.output);
+                lossActivation.activationSoftmax.forward(dense3.output);
                 lossActivation.output = lossActivation.activationSoftmax.output;
 
                 // Backward: softmax + cross-entropy gradient = output - target
@@ -293,19 +263,23 @@ public class NNAI {
                 }
                 lossActivation.dInputs = delta;
 
-                // Backprop through layers (accumulates gradients)
-                dense2.backward(lossActivation.dInputs);
+                // Backprop through all 3 layers (accumulates gradients)
+                dense3.backward(lossActivation.dInputs);
+                activation2.backward(dense3.dInputs);
+                dense2.backward(activation2.dInputs);
                 activation1.backward(dense2.dInputs);
                 dense1.backward(activation1.dInputs);
             }
 
-            // Apply optimizer
+            // Apply optimizer to all 3 layers
             optimizer.updateParamsWithMomentum(dense1);
-            optimizer.updateParamsWithMomentum(dense2);
+            optimizer2.updateParamsWithMomentum(dense2);
+            optimizer3.updateParamsWithMomentum(dense3);
 
             // Reset gradients
             dense1.resetGradients();
             dense2.resetGradients();
+            dense3.resetGradients();
 
             totalTrained += batchSize;
         }
@@ -329,6 +303,12 @@ public class NNAI {
         int getAction(Ball ball, Player player) {
             double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
             double ballY = ball.y + GamePanel.BALL_SIZE / 2.0;
+
+            // TODO-1: When ball going away from AI, return stay-still
+            // This ensures the NN learns that staying still is correct when ball recedes
+            if (ball.vX <= 0) {
+                return 1; // Stay still
+            }
 
             // Predict where ball will be at paddle x position
             double timeToPaddle = Math.abs(player.x - ball.x) / Math.max(0.1, Math.abs(ball.vX));
