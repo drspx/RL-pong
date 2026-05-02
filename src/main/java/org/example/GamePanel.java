@@ -123,19 +123,26 @@ public class GamePanel extends JPanel implements Runnable {
     }
 
     private void setScore() {
+        boolean aiWon = false;
+        boolean aiLost = false;
         if (ball.isOut && ball.x > GAME_WIDTH / 2) {
             player1Score++;
             stats.player1WonLastRound = true;
             stats.player2WonLastRound = false;
+            aiLost = true;
         } else if (ball.isOut && ball.x < GAME_WIDTH / 2) {
             player2Score++;
             stats.player1WonLastRound = false;
             stats.player2WonLastRound = true;
+            aiWon = true;
         } else {
             stats.player1WonLastRound = false;
             stats.player2WonLastRound = false;
         }
         System.out.println("player1:" + player1Score + " player2:" + player2Score);
+
+        // Train AI on round outcome
+        nnai.learnFromRound(aiWon, aiLost);
     }
 
     private void moveEntities() {
