@@ -47,8 +47,8 @@ public class Ball extends Entity {
             y = (int) (y + vY * 10);
             gamePanel.stats.setPlayer2JustHitBall(true);
         }
-        x = (int) (x + vX * 5);
-        y = (int) (y + vY * 5);
+        x = (int) (x + vX * 2);
+        y = (int) (y + vY * 2);
 
         if (x <= 0) {
             isOut = true;

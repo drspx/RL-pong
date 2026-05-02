@@ -36,12 +36,14 @@ public class Entity extends Rectangle {
         goDown = false;
     }
 
+    public static final int MOVE_SPEED = 15;
+
     public void doPendingMotions() {
         if (goUp && this.y>=0) {
-            y = y - 10;
+            y = y - MOVE_SPEED;
         }
         if (goDown && this.y+GamePanel.PADDLE_HEIGHT<=GamePanel.GAME_HEIGHT) {
-            y = y + 10;
+            y = y + MOVE_SPEED;
         }
     }
 
