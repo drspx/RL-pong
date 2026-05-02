@@ -31,4 +31,13 @@ public class ActivationSoftmaxLossCategoricalCrossentropy extends Loss{
         return backward(dvalues, Tools.convertToOneHot(ys, dvalues[0].length));
     }
 
+    /**
+     * Policy gradient backward pass — passes delta through unchanged.
+     * Delta is already the full gradient (reward * (target - output)).
+     * No loss correction, no sample division.
+     */
+    public double[][] backwardPolicyGradient(double[][] delta) {
+        this.dInputs = delta;
+        return dInputs;
+    }
 }

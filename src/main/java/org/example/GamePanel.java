@@ -141,8 +141,7 @@ public class GamePanel extends JPanel implements Runnable {
         }
         System.out.println("player1:" + player1Score + " player2:" + player2Score);
 
-        // Train AI on round outcome
-        nnai.learnFromRound(aiWon, aiLost);
+        // AI learns every tick via dense rewards — no need to call here
     }
 
     private void moveEntities() {

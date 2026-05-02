@@ -3,21 +3,19 @@ package org.example;
 import org.neuralnetwork.*;
 
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
- * Neural Network AI using Policy Gradient (REINFORCE) with Adam optimizer.
+ * Neural Network AI using Policy Gradient (REINFORCE) with dense per-tick rewards.
  * 
- * Key changes from original:
- * - Learns at ROUND END (win/loss), not on every ball hit
- * - Uses proper backprop through existing neural network layers
- * - Uses OptimizerAdam for weight updates
- * - Epsilon-greedy exploration
- * - Persists weights between rounds
+ * Strategy: reward each tick based on paddle-to-ball distance, not just round outcome.
+ * This gives a continuous learning signal instead of waiting 1000s of ticks for a round end.
  */
 public class NNAI {
 
     private static final String WEIGHTS_FILE = "nnai_weights.ser";
-    private static final int SAVE_FREQUENCY = 50;
+    private static final int SAVE_FREQUENCY = 100;
 
     private final GamePanel gamePanel;
 
@@ -27,28 +25,35 @@ public class NNAI {
     DenseLayer dense2 = new DenseLayer(8, 3);
     ActivationSoftmaxLossCategoricalCrossentropy lossActivation = new ActivationSoftmaxLossCategoricalCrossentropy();
 
-    // Adam optimizer — FIXED: now actually used for weight updates
+    // Adam optimizer
     OptimizerAdam optimizer = new OptimizerAdam();
     {
         optimizer.learningRate = 0.01;
         optimizer.currentLearningRate = optimizer.learningRate;
     }
 
-    // Learning state — track last state/action for policy gradient
+    // Policy gradient state — track state/action for each tick
     private double[][] lastInput;
-    private double[][] lastOutput;
+    private double lastPaddleY;   // paddle y before action
     private int lastAction;
-    private boolean aiHitBallThisRound;
 
-    // Exploration: epsilon-greedy, decays over time
-    private double epsilon = 0.3;
-    private static final double EPSILON_DECAY = 0.9995;
-    private static final double EPSILON_MIN = 0.05;
+    // Exploration: epsilon-greedy
+    private double epsilon = 0.2;
+    private static final double EPSILON_DECAY = 0.9999;
+    private static final double EPSILON_MIN = 0.02;
 
     private int learningSteps;
 
     public NNAI(GamePanel gamePanel) {
         this.gamePanel = gamePanel;
+        
+        // Delete old broken weights — they corrupted 181k steps
+        Path oldWeights = Path.of(WEIGHTS_FILE);
+        if (Files.exists(oldWeights)) {
+            try { Files.delete(oldWeights); } catch (IOException ignored) {}
+            System.out.println("NNAI: Deleted old broken weights, starting fresh.");
+        }
+        
         loadWeights();
     }
 
@@ -101,23 +106,22 @@ public class NNAI {
                 relativePos
         }};
 
-        // Store state for learning at round end
+        // Store state for learning
         lastInput = Matrix.copyOf(input);
+        lastPaddleY = player.y;
 
         // Forward pass
         dense1.forward(input);
         activation1.forward(dense1.output);
         dense2.forward(activation1.output);
         double[][] probs = lossActivation.activationSoftmax.getNormValues(dense2.output);
-        lastOutput = Matrix.copyOf(probs);
+        double[][] outputCopy = Matrix.copyOf(probs);
 
         // Epsilon-greedy action selection
         int action;
         if (Math.random() < epsilon) {
-            // Explore: random action
             action = (int) (Math.random() * 3);
         } else {
-            // Exploit: best action
             action = argmax(probs[0]);
         }
         lastAction = action;
@@ -134,65 +138,37 @@ public class NNAI {
             player.dontGoDown();
         }
 
-        // Track if AI hit the ball this round
-        if (gamePanel.stats.didPlayer2JustHitBall()) {
-            aiHitBallThisRound = true;
+        // ─── Dense Per-Tick Reward ───────────────────────────────────
+        // Reward based on paddle-to-ball distance change
+        double newPaddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
+        double oldDist = Math.abs(lastPaddleY + GamePanel.PADDLE_HEIGHT / 2.0 - ball.y);
+        double newDist = Math.abs(newPaddleCenter - ball.y);
+        
+        // Positive reward for reducing distance, penalty for increasing
+        double reward = (oldDist - newDist) / (double) GamePanel.GAME_HEIGHT * 10.0;
+        
+        // Extra reward for blocking the ball (ball heading toward AI side)
+        if (ball.vX > 0) {
+            // Ball is coming toward AI — bonus for being close
+            double proximity = Math.max(0, 1.0 - (newDist / (double) GamePanel.GAME_HEIGHT));
+            reward += proximity * 2.0;
         }
 
-        // Decay exploration
-        epsilon = Math.max(EPSILON_MIN, epsilon * EPSILON_DECAY);
-    }
-
-    /**
-     * Called at the END of each round to learn from the outcome.
-     * Uses policy gradient: ∇log π(a|s) * reward
-     */
-    public void learnFromRound(boolean aiWon, boolean aiLost) {
-        if (lastInput == null || lastOutput == null) return;
-
-        // Compute reward based on round outcome
-        double reward;
-        if (aiWon) {
-            reward = 5.0;   // Big reward for winning
-        } else if (aiLost) {
-            reward = -5.0;  // Big penalty for losing
-        } else if (aiHitBallThisRound) {
-            reward = 1.0;   // Small reward for keeping ball in play
-        } else {
-            reward = 0.0;   // No signal — skip learning
-        }
-
-        if (reward == 0.0) {
-            resetRound();
-            return;
-        }
-
-        // ── Policy Gradient Backprop ──────────────────────────────────
-        // For softmax output, policy gradient delta = reward * (target - output)
-        // where target = one-hot for chosen action
-
+        // ─── Policy Gradient Update ──────────────────────────────────
+        // Delta = reward * (target - output) for softmax
         double[][] delta = new double[1][3];
         for (int j = 0; j < 3; j++) {
             double target = (j == lastAction) ? 1.0 : 0.0;
-            delta[0][j] = reward * (target - lastOutput[0][j]);
+            delta[0][j] = reward * (target - outputCopy[0][j]);
         }
 
-        // Backprop through the network layers in reverse order:
-        // lossActivation (softmax) -> dense2 -> activation1 (ReLU) -> dense1
-
-        // Backward through softmax-loss layer
-        lossActivation.backward(delta, lastOutput);
-
-        // Backward through dense2
+        // Backward using policy gradient pass (no loss correction)
+        lossActivation.backwardPolicyGradient(delta);
         dense2.backward(lossActivation.dInputs);
-
-        // Backward through ReLU activation
         activation1.backward(dense2.dInputs);
-
-        // Backward through dense1
         dense1.backward(activation1.dInputs);
 
-        // ── Apply Adam optimizer updates ──────────────────────────────
+        // Apply Adam optimizer updates
         optimizer.preUpdate();
         optimizer.update(dense1);
         optimizer.update(dense2);
@@ -205,14 +181,8 @@ public class NNAI {
             saveWeights();
         }
 
-        resetRound();
-    }
-
-    private void resetRound() {
-        lastInput = null;
-        lastOutput = null;
-        lastAction = -1;
-        aiHitBallThisRound = false;
+        // Decay exploration
+        epsilon = Math.max(EPSILON_MIN, epsilon * EPSILON_DECAY);
     }
 
     private int argmax(double[] arr) {
