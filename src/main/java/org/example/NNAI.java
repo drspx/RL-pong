@@ -166,7 +166,8 @@ public class NNAI {
         // ─── Collect data from teacher AI ────────────────────────────
         // TODO-1: Always collect teacher data regardless of ball direction
         // When ball going away, teacher returns 1 (stay still)
-        int teacherAction = teacher.getAction(ball, player);
+        // Use imperfect teacher so NN has something to learn (perfect teacher = NN learns "stay still")
+        int teacherAction = teacher.getImperfectAction(ball, player);
         
         // Store in circular replay buffer
         int idx = replayHead % REPLAY_SIZE;
@@ -330,9 +331,38 @@ public class NNAI {
             }
 
             double diff = predictedY - paddleCenter;
-            if (diff < -40) return 0; // Move up (wider margin for clearer learning signal)
+            if (diff < -40) return 0; // Move up
             if (diff > 40) return 2;  // Move down
             return 1; // Stay still
+        }
+
+        /**
+         * BAD teacher — predicts ball position with large error.
+         * NN learns to do BETTER than the teacher by observing its mistakes.
+         */
+        int getImperfectAction(Ball ball, Player player) {
+            double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
+            double ballY = ball.y + GamePanel.BALL_SIZE / 2.0;
+
+            if (ball.vX <= 0) return 1;
+
+            double timeToPaddle = Math.abs(player.x - ball.x) / Math.max(0.1, Math.abs(ball.vX));
+            double predictedY = ballY + ball.vY * timeToPaddle;
+
+            // Add LARGE noise — teacher makes big mistakes, NN learns to correct
+            predictedY += (Math.random() - 0.5) * 300.0;
+
+            // Handle bounces
+            double h = GamePanel.GAME_HEIGHT;
+            while (predictedY < 0 || predictedY > h) {
+                if (predictedY < 0) predictedY = -predictedY;
+                if (predictedY > h) predictedY = 2 * h - predictedY;
+            }
+
+            double diff = predictedY - paddleCenter;
+            if (diff < -50) return 0;
+            if (diff > 50) return 2;
+            return 1;
         }
     }
 }
