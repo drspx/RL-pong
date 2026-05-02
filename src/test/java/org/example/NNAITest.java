@@ -80,16 +80,21 @@ class NNAITest {
         double[][] initialW1 = Matrix.copyOf(nnai.dense1.weights);
         double[][] initialW2 = Matrix.copyOf(nnai.dense2.weights);
 
-        // Train: call tick with reward flag set each time
-        for (int i = 0; i < 100; i++) {
+        // Train: simulate rounds with outcomes
+        for (int i = 0; i < 50; i++) {
             player.dontGoUp();
             player.dontGoDown();
             ball.y = player.y + (i % 2 == 0 ? -100 : 100);
             ball.x = GamePanel.GAME_WIDTH - 100;
 
+            // Simulate AI hitting ball
             gamePanel.stats.setPlayer2JustHitBall(true);
             nnai.tick(ball, player);
             gamePanel.stats.reset();
+
+            // Learn from round outcome (win/loss)
+            boolean aiWon = (i % 2 == 0);
+            nnai.learnFromRound(aiWon, !aiWon);
         }
 
         // Verify weights changed
