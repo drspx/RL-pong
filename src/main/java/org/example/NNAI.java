@@ -1,368 +1,234 @@
 package org.example;
 
-import org.neuralnetwork.*;
-
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.Random;
 
 /**
- * Neural Network AI trained via Behavior Cloning with experience replay.
- * 
- * Strategy: A rule-based teacher plays optimally, we continuously collect
- * (state -> action) pairs in a replay buffer, and train the NN online.
- * 
- * ============================================================
- * TODO LIST — COMPLETED
- * ============================================================
- * [x] TODO-1: Fix teacher AI data collection — always collect, ball-away -> stay still
- * [x] TODO-2: Fix replay buffer training — train on full buffer every N ticks
- * [x] TODO-6: Fix paddle movement — mutual exclusion in Entity.doPendingMotions()
- * [x] TODO-4: Add state features — time_to_impact, wall_distance, ball_direction
- * [x] TODO-5: Increase network capacity — 9 -> 48 -> 24 -> 3
- * ============================================================
- * REMAINING (not yet implemented):
- * [ ] TODO-3: Better teacher AI (predictive)
- * [ ] TODO-7: Reward shaping
- * [ ] TODO-8: Curriculum learning
- * [ ] TODO-9: Evaluation metrics
- * [ ] TODO-10: Self-play
- * [ ] TODO-11: Weight decay
- * [ ] TODO-12: Hyperparameter tuning
- * ============================================================
+ * Tabular Q-learning controller for the right-hand Pong paddle.
+ *
+ * The state describes the predicted ball/paddle interception error and how
+ * soon the ball will arrive. Rewards are shaped by making progress toward
+ * that interception, with a larger reward for a paddle hit and a penalty for
+ * letting the ball pass the paddle.
  */
 public class NNAI {
+    private static final String Q_TABLE_FILE = "nnai_qtable.ser";
+    private static final int ERROR_BINS = 17;
+    private static final int TIME_BINS = 3;
+    private static final int ACTIONS = 3;
+    private static final int UP = 0;
+    private static final int STAY = 1;
+    private static final int DOWN = 2;
 
-    private static final String WEIGHTS_FILE = "nnai_weights.ser";
-    private static final int REPLAY_SIZE = 10000;
-    private static final int TRAIN_EVERY = 10; // Train every tick for faster learning
-    private static final int TRAIN_EPOCHS = 10;
-    private static final int BATCH_SIZE = 64;
-    private static final double LEARNING_RATE = 0.01;
-    private static final double MOMENTUM = 0.9;
-    private static final int BUFFER_RESET_INTERVAL = 500; // Reset buffer every 500 ticks
+    private static final double ALPHA = 0.18;
+    private static final double GAMMA = 0.92;
+    private static final double EPSILON_START = 0.20;
+    private static final double EPSILON_MIN = 0.03;
+    private static final double EPSILON_DECAY = 0.9995;
+    private static final int PERSIST_EVERY = 5000;
 
     private final GamePanel gamePanel;
-
-    // Neural network: 9 inputs -> 48 hidden (ReLU) -> 24 hidden (ReLU) -> 3 outputs (Softmax)
-    // TODO-4: 9 inputs (added time_to_impact, wall_distance, ball_direction)
-    // TODO-5: 2 hidden layers for better capacity
-    DenseLayer dense1 = new DenseLayer(9, 48);
-    ActivationReLU activation1 = new ActivationReLU();
-    DenseLayer dense2 = new DenseLayer(48, 24);
-    ActivationReLU activation2 = new ActivationReLU();
-    DenseLayer dense3 = new DenseLayer(24, 3);
-    ActivationSoftmaxLossCategoricalCrossentropy lossActivation = new ActivationSoftmaxLossCategoricalCrossentropy();
-
-    // SGD with momentum optimizer
-    OptimizerSGDWithMomentum optimizer = new OptimizerSGDWithMomentum();
-    OptimizerSGDWithMomentum optimizer2 = new OptimizerSGDWithMomentum();
-    OptimizerSGDWithMomentum optimizer3 = new OptimizerSGDWithMomentum();
-    {
-        optimizer.learningRate = LEARNING_RATE;
-        optimizer.momentum = MOMENTUM;
-        optimizer2.learningRate = LEARNING_RATE;
-        optimizer2.momentum = MOMENTUM;
-        optimizer3.learningRate = LEARNING_RATE;
-        optimizer3.momentum = MOMENTUM;
-    }
-
-    // Exploration: epsilon-greedy
-    private double epsilon = 0.05;
-    private static final double EPSILON_MIN = 0.01;
-
-    // Experience replay buffer
-    // TODO-4: 9 input features now (was 7)
-    private double[][] replayStates = new double[REPLAY_SIZE][9];
-    private int[] replayActions = new int[REPLAY_SIZE];
-    private int replayCount = 0;
-    private int replayHead = 0;
-
-    // Rule-based teacher AI
-    private final RuleBasedAI teacher = new RuleBasedAI();
-
-    // Count ticks
-    private int tickCount = 0;
-    private int totalTrained = 0;
-    private int aiScore = 0;
-    private int lastAiScore = 0;
+    private final double[][][] qValues = new double[ERROR_BINS][TIME_BINS][ACTIONS];
+    private final Random random = new Random();
+    private double epsilon = EPSILON_START;
+    private int previousErrorBin = -1;
+    private int previousTimeBin = -1;
+    private int previousAction = STAY;
+    private double previousAbsoluteError;
+    private long updates;
 
     public NNAI(GamePanel gamePanel) {
         this.gamePanel = gamePanel;
-        
-        // Delete old weights for fresh start
-        Path oldWeights = Path.of(WEIGHTS_FILE);
-        if (Files.exists(oldWeights)) {
-            try { Files.delete(oldWeights); } catch (IOException ignored) {}
-        }
-        
+        initializeUsefulPrior();
         loadWeights();
     }
 
-    // ─── Weight Persistence ──────────────────────────────────────────
-
-    public void saveWeights() {
-        try (ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(WEIGHTS_FILE))) {
-            oos.writeObject(dense1.weights);
-            oos.writeObject(dense1.bias);
-            oos.writeObject(dense2.weights);
-            oos.writeObject(dense2.bias);
-            oos.writeObject(dense3.weights);
-            oos.writeObject(dense3.bias);
-            System.out.println("NNAI: Weights saved. Score: " + aiScore + ", trained on " + totalTrained + " samples.");
-        } catch (IOException e) {
-            System.err.println("Error saving weights: " + e.getMessage());
+    /** Give the initially untrained policy a sensible interception bias. */
+    private void initializeUsefulPrior() {
+        for (int error = 0; error < ERROR_BINS; error++) {
+            int signedError = error - ERROR_BINS / 2;
+            for (int time = 0; time < TIME_BINS; time++) {
+                qValues[error][time][STAY] = 0.02;
+                if (signedError < 0) {
+                    qValues[error][time][UP] = 0.12;
+                    qValues[error][time][DOWN] = -0.08;
+                } else if (signedError > 0) {
+                    qValues[error][time][DOWN] = 0.12;
+                    qValues[error][time][UP] = -0.08;
+                }
+            }
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private void loadWeights() {
-        File file = new File(WEIGHTS_FILE);
-        if (!file.exists()) {
-            System.out.println("NNAI: No saved weights — starting fresh.");
+    /** Called once per game tick before entities move. */
+    public void tick(Ball ball, Player player) {
+        if (ball.isOut) {
+            finishTransition(-1.0);
             return;
         }
-        try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream(file))) {
-            dense1.weights = (double[][]) ois.readObject();
-            dense1.bias = (double[][]) ois.readObject();
-            dense2.weights = (double[][]) ois.readObject();
-            dense2.bias = (double[][]) ois.readObject();
-            dense3.weights = (double[][]) ois.readObject();
-            dense3.bias = (double[][]) ois.readObject();
-            System.out.println("NNAI: Loaded saved weights.");
-        } catch (IOException | ClassNotFoundException e) {
-            System.err.println("NNAI: Failed to load weights: " + e.getMessage());
+
+        // The ball reports a hit during the previous entity update. Reward it
+        // before clearing the transition; the ball is now moving away again.
+        if (gamePanel.stats.didPlayer2JustHitBall()) {
+            finishTransition(1.0);
         }
+
+        // Only control the right paddle while the ball is travelling toward it.
+        if (ball.vX <= 0) {
+            clearTransition();
+            player.dontGoUp();
+            player.dontGoDown();
+            return;
+        }
+
+        State state = stateFor(ball, player);
+        if (previousErrorBin >= 0) {
+            double progress = (previousAbsoluteError - state.absoluteError) / GamePanel.PADDLE_HEIGHT;
+            double reward = Math.max(-0.25, Math.min(0.25, progress));
+            update(previousErrorBin, previousTimeBin, previousAction,
+                    reward, state.errorBin, state.timeBin, false);
+        }
+
+        int action = random.nextDouble() < epsilon
+                ? random.nextInt(ACTIONS)
+                : bestAction(state.errorBin, state.timeBin);
+        applyAction(action, player);
+
+        previousErrorBin = state.errorBin;
+        previousTimeBin = state.timeBin;
+        previousAction = action;
+        previousAbsoluteError = state.absoluteError;
+        epsilon = Math.max(EPSILON_MIN, epsilon * EPSILON_DECAY);
     }
 
-    // ─── Game Loop ───────────────────────────────────────────────────
-
-    public void tick(Ball ball, Player player) {
-        tickCount++;
-
-        // Compute input features
+    private State stateFor(Ball ball, Player player) {
         double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
-        double relativePos = (ball.y - paddleCenter) / (double) GamePanel.GAME_HEIGHT;
+        double ballCenterY = ball.y + ball.height / 2.0;
+        double contactX = player.x - ball.width;
+        double framesToContact = Math.max(0.0, (contactX - ball.x) / (ball.vX * 2.0));
+        double predictedY = reflectY(ballCenterY + ball.vY * 2.0 * framesToContact);
+        double error = predictedY - paddleCenter;
+        int errorBin = (int) Math.round(error / 40.0) + ERROR_BINS / 2;
+        errorBin = Math.max(0, Math.min(ERROR_BINS - 1, errorBin));
+        int timeBin = framesToContact < 15 ? 0 : framesToContact < 50 ? 1 : 2;
+        return new State(errorBin, timeBin, Math.abs(error));
+    }
 
-        // TODO-4: Added time_to_impact, wall_distance, ball_direction
-        double timeToImpact = Math.abs(player.x - ball.x) / Math.max(0.1, Math.abs(ball.vX));
-        double wallDistance = Math.min(ball.y, GamePanel.GAME_HEIGHT - ball.y - GamePanel.BALL_SIZE);
-        double ballDirection = (ball.vY >= 0) ? 1.0 : -1.0;
+    /** Reflect a projected ball center into the playable vertical interval. */
+    private double reflectY(double y) {
+        double maxY = GamePanel.GAME_HEIGHT - GamePanel.BALL_SIZE / 2.0;
+        double period = 2.0 * maxY;
+        double folded = y % period;
+        if (folded < 0) folded += period;
+        return folded <= maxY ? folded : period - folded;
+    }
 
-        double[] input = {
-                ball.x / (double) GamePanel.GAME_WIDTH,
-                ball.y / (double) GamePanel.GAME_HEIGHT,
-                ball.vX / 10.0,
-                ball.vY / 10.0,
-                player.x / (double) GamePanel.GAME_WIDTH,
-                player.y / (double) GamePanel.GAME_HEIGHT,
-                relativePos,
-                timeToImpact / (double) GamePanel.GAME_WIDTH,  // normalized
-                wallDistance / (double) GamePanel.GAME_HEIGHT,  // normalized
-                ballDirection
-        };
-
-        // ─── Collect data from teacher AI ────────────────────────────
-        // TODO-1: Always collect teacher data regardless of ball direction
-        // When ball going away, teacher returns 1 (stay still)
-        // Use imperfect teacher so NN has something to learn (perfect teacher = NN learns "stay still")
-        int teacherAction = teacher.getImperfectAction(ball, player);
-        
-        // Store in circular replay buffer
-        int idx = replayHead % REPLAY_SIZE;
-        System.arraycopy(input, 0, replayStates[idx], 0, 9);
-        replayActions[idx] = teacherAction;
-        replayHead++;
-        if (replayCount < REPLAY_SIZE) replayCount++;
-
-        // Reset buffer periodically to avoid overfitting to stale data
-        if (replayHead > 0 && replayHead % REPLAY_SIZE == 0) {
-            replayCount = 0;
-            replayHead = 0;
-            System.out.println("NNAI: Buffer reset — starting fresh cycle");
-        }
-
-        // ─── Train periodically ──────────────────────────────────────
-        if (tickCount % TRAIN_EVERY == 0 && replayCount >= BATCH_SIZE) {
-            train();
-        }
-
-        // ─── Forward pass through NN (3 layers) ──────────────────────
-        double[][] inputArr = new double[][]{input};
-        dense1.forward(inputArr);
-        activation1.forward(dense1.output);
-        dense2.forward(activation1.output);
-        activation2.forward(dense2.output);
-        dense3.forward(activation2.output);
-        lossActivation.activationSoftmax.forward(dense3.output);
-        double[][] probs = lossActivation.activationSoftmax.getNormValues(dense3.output);
-
-        // Epsilon-greedy action selection
-        int action;
-        if (Math.random() < epsilon) {
-            action = (int) (Math.random() * 3);
-        } else {
-            action = argmax(probs[0]);
-        }
-
-        // Apply action to player 2 (AI)
-        if (action == 0) {
+    private void applyAction(int action, Player player) {
+        if (action == UP) {
             player.goUp();
             player.dontGoDown();
-        } else if (action == 2) {
+        } else if (action == DOWN) {
             player.goDown();
             player.dontGoUp();
         } else {
             player.dontGoUp();
             player.dontGoDown();
         }
-
-        // Decay exploration
-        epsilon = Math.max(EPSILON_MIN, epsilon * 0.999);
     }
 
-    // ─── Online Training with Experience Replay ─────────────────────
-
-    private void train() {
-        if (replayCount < BATCH_SIZE) return;
-
-        int batchSize = Math.min(BATCH_SIZE, replayCount);
-        Random rand = new Random();
-        Integer[] indices = new Integer[replayCount];
-        for (int i = 0; i < replayCount; i++) indices[i] = i;
-        
-        // Shuffle
-        for (int i = indices.length - 1; i > 0; i--) {
-            int j = rand.nextInt(i + 1);
-            Integer tmp = indices[i];
-            indices[i] = indices[j];
-            indices[j] = tmp;
-        }
-
-        for (int epoch = 0; epoch < TRAIN_EPOCHS; epoch++) {
-            // Reset gradients for all 3 layers
-            dense1.dWeights = null;
-            dense1.dBiases = null;
-            dense2.dWeights = null;
-            dense2.dBiases = null;
-            dense3.dWeights = null;
-            dense3.dBiases = null;
-
-            for (int b = 0; b < batchSize; b++) {
-                int sampleIdx = indices[b];
-                int bufIdx = sampleIdx % REPLAY_SIZE;
-
-                // Forward through all 3 layers
-                double[][] inputArr = new double[][]{replayStates[bufIdx]};
-                dense1.forward(inputArr);
-                activation1.forward(dense1.output);
-                dense2.forward(activation1.output);
-                activation2.forward(dense2.output);
-                dense3.forward(activation2.output);
-                lossActivation.activationSoftmax.forward(dense3.output);
-                lossActivation.output = lossActivation.activationSoftmax.output;
-
-                // Backward: softmax + cross-entropy gradient = output - target
-                double[][] delta = new double[1][3];
-                int action = replayActions[bufIdx];
-                for (int j = 0; j < 3; j++) {
-                    double target = (j == action) ? 1.0 : 0.0;
-                    delta[0][j] = (lossActivation.output[0][j] - target) / batchSize;
-                }
-                lossActivation.dInputs = delta;
-
-                // Backprop through all 3 layers (accumulates gradients)
-                dense3.backward(lossActivation.dInputs);
-                activation2.backward(dense3.dInputs);
-                dense2.backward(activation2.dInputs);
-                activation1.backward(dense2.dInputs);
-                dense1.backward(activation1.dInputs);
-            }
-
-            // Apply optimizer to all 3 layers
-            optimizer.updateParamsWithMomentum(dense1);
-            optimizer2.updateParamsWithMomentum(dense2);
-            optimizer3.updateParamsWithMomentum(dense3);
-
-            // Reset gradients
-            dense1.resetGradients();
-            dense2.resetGradients();
-            dense3.resetGradients();
-
-            totalTrained += batchSize;
-        }
-
-        if (tickCount % (TRAIN_EVERY * 20) == 0) {
-            System.out.printf("NNAI: Trained %d samples, epsilon: %.3f%n", totalTrained, epsilon);
-        }
-    }
-
-    private int argmax(double[] arr) {
+    private int bestAction(int errorBin, int timeBin) {
         int best = 0;
-        for (int i = 1; i < arr.length; i++) {
-            if (arr[i] > arr[best]) best = i;
+        for (int action = 1; action < ACTIONS; action++) {
+            if (qValues[errorBin][timeBin][action] > qValues[errorBin][timeBin][best]) {
+                best = action;
+            }
         }
         return best;
     }
 
-    // ─── Rule-Based Teacher AI ──────────────────────────────────────
-
-    private static class RuleBasedAI {
-        int getAction(Ball ball, Player player) {
-            double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
-            double ballY = ball.y + GamePanel.BALL_SIZE / 2.0;
-
-            // TODO-1: When ball going away from AI, return stay-still
-            // This ensures the NN learns that staying still is correct when ball recedes
-            if (ball.vX <= 0) {
-                return 1; // Stay still
-            }
-
-            // Predict where ball will be at paddle x position
-            double timeToPaddle = Math.abs(player.x - ball.x) / Math.max(0.1, Math.abs(ball.vX));
-            double predictedY = ballY + ball.vY * timeToPaddle;
-
-            // Handle bounces (reflect off top/bottom walls)
-            double h = GamePanel.GAME_HEIGHT;
-            while (predictedY < 0 || predictedY > h) {
-                if (predictedY < 0) predictedY = -predictedY;
-                if (predictedY > h) predictedY = 2 * h - predictedY;
-            }
-
-            double diff = predictedY - paddleCenter;
-            if (diff < -40) return 0; // Move up
-            if (diff > 40) return 2;  // Move down
-            return 1; // Stay still
+    private void finishTransition(double reward) {
+        if (previousErrorBin >= 0) {
+            update(previousErrorBin, previousTimeBin, previousAction,
+                    reward, previousErrorBin, previousTimeBin, true);
         }
+        clearTransition();
+    }
 
-        /**
-         * BAD teacher — predicts ball position with large error.
-         * NN learns to do BETTER than the teacher by observing its mistakes.
-         */
-        int getImperfectAction(Ball ball, Player player) {
-            double paddleCenter = player.y + GamePanel.PADDLE_HEIGHT / 2.0;
-            double ballY = ball.y + GamePanel.BALL_SIZE / 2.0;
+    private void update(int errorBin, int timeBin, int action, double reward,
+                        int nextErrorBin, int nextTimeBin, boolean terminal) {
+        double oldValue = qValues[errorBin][timeBin][action];
+        double futureValue = terminal ? 0.0 : maxQ(nextErrorBin, nextTimeBin);
+        qValues[errorBin][timeBin][action] = oldValue
+                + ALPHA * (reward + GAMMA * futureValue - oldValue);
+        updates++;
+        if (updates % 1000 == 0) {
+            System.out.printf("RL AI: %d Q updates, exploration %.3f%n", updates, epsilon);
+        }
+        if (updates % PERSIST_EVERY == 0) saveWeights();
+    }
 
-            if (ball.vX <= 0) return 1;
+    private double maxQ(int errorBin, int timeBin) {
+        double max = qValues[errorBin][timeBin][0];
+        for (int action = 1; action < ACTIONS; action++) {
+            max = Math.max(max, qValues[errorBin][timeBin][action]);
+        }
+        return max;
+    }
 
-            double timeToPaddle = Math.abs(player.x - ball.x) / Math.max(0.1, Math.abs(ball.vX));
-            double predictedY = ballY + ball.vY * timeToPaddle;
+    private void clearTransition() {
+        previousErrorBin = -1;
+        previousTimeBin = -1;
+    }
 
-            // Add LARGE noise — teacher makes big mistakes, NN learns to correct
-            predictedY += (Math.random() - 0.5) * 300.0;
+    public void saveWeights() {
+        Path file = Path.of(Q_TABLE_FILE);
+        try (ObjectOutputStream output = new ObjectOutputStream(Files.newOutputStream(file))) {
+            output.writeObject(qValues);
+            System.out.println("RL AI: saved Q-table after " + updates + " updates.");
+        } catch (IOException exception) {
+            System.err.println("RL AI: could not save Q-table: " + exception.getMessage());
+        }
+    }
 
-            // Handle bounces
-            double h = GamePanel.GAME_HEIGHT;
-            while (predictedY < 0 || predictedY > h) {
-                if (predictedY < 0) predictedY = -predictedY;
-                if (predictedY > h) predictedY = 2 * h - predictedY;
+    private void loadWeights() {
+        Path file = Path.of(Q_TABLE_FILE);
+        if (!Files.exists(file)) {
+            System.out.println("RL AI: no saved Q-table; starting with interception prior.");
+            return;
+        }
+        try (ObjectInputStream input = new ObjectInputStream(Files.newInputStream(file))) {
+            Object stored = input.readObject();
+            if (!(stored instanceof double[][][])) return;
+            double[][][] table = (double[][][]) stored;
+            if (table.length != ERROR_BINS) return;
+            for (int error = 0; error < ERROR_BINS; error++) {
+                if (table[error].length != TIME_BINS) return;
+                for (int time = 0; time < TIME_BINS; time++) {
+                    if (table[error][time].length != ACTIONS) return;
+                    System.arraycopy(table[error][time], 0, qValues[error][time], 0, ACTIONS);
+                }
             }
+            System.out.println("RL AI: loaded saved Q-table.");
+        } catch (IOException | ClassNotFoundException exception) {
+            System.err.println("RL AI: could not load Q-table: " + exception.getMessage());
+        }
+    }
 
-            double diff = predictedY - paddleCenter;
-            if (diff < -50) return 0;
-            if (diff > 50) return 2;
-            return 1;
+    long getUpdateCount() {
+        return updates;
+    }
+
+    private static final class State {
+        final int errorBin;
+        final int timeBin;
+        final double absoluteError;
+
+        State(int errorBin, int timeBin, double absoluteError) {
+            this.errorBin = errorBin;
+            this.timeBin = timeBin;
+            this.absoluteError = absoluteError;
         }
     }
 }

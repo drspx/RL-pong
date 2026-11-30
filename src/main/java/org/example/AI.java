@@ -1,24 +1,19 @@
 package org.example;
 
 public class AI {
-
-    int counter = 0;
-
-    public void tick(Ball ball, Player player1) {
-
-        if (ball.y > player1.y + GamePanel.PADDLE_HEIGHT * 0.2 ) {
-            player1.goDown();
-            player1.dontGoUp();
-            return;
+    /** Simple baseline opponent: follows the ball's current vertical position. */
+    public void tick(Ball ball, Player player) {
+        double ballCenter = ball.y + ball.height / 2.0;
+        double paddleCenter = player.y + player.height / 2.0;
+        if (ballCenter < paddleCenter - 8) {
+            player.goUp();
+            player.dontGoDown();
+        } else if (ballCenter > paddleCenter + 8) {
+            player.goDown();
+            player.dontGoUp();
         } else {
-            player1.dontGoDown();
-        }
-
-        if (ball.y < player1.y + GamePanel.PADDLE_HEIGHT * 0.8 ) {
-            player1.goUp();
-            player1.dontGoDown();
-        } else {
-            player1.dontGoUp();
+            player.dontGoUp();
+            player.dontGoDown();
         }
     }
 }
